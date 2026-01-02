@@ -13,8 +13,6 @@ export interface Todo {
 
 export type FilterType = 'all' | 'pending' | 'completed';
 
-export type OperationType = 'add' | 'edit' | 'delete' | 'toggle' | 'clear_completed';
-
 // ============= States =============
 
 export type State =
@@ -25,8 +23,8 @@ export type State =
   | { type: 'adding' }
   | { type: 'editing'; todoId: string }
   | { type: 'confirming_delete'; todoId: string }
-  | { type: 'saving'; operation: OperationType }
-  | { type: 'save_failed'; error: string; operation: OperationType };
+  | { type: 'saving' }
+  | { type: 'save_failed'; error: string };
 
 // ============= Events =============
 
@@ -52,19 +50,22 @@ export type Event =
 
 // ============= Context =============
 
+// Pending fields tell the interpreter what operation to perform when in `saving` state
 export interface Context {
   todos: Todo[];
   filter: FilterType;
-  pendingTodo: { text: string } | null;
+  pendingAdd: { text: string } | null;
   pendingEdit: { todoId: string; text: string } | null;
   pendingDeleteId: string | null;
+  pendingToggleId: string | null;
+  pendingClearCompleted: boolean;
 }
 
 // ============= Guards =============
 
 type Guard = (ctx: Context, event: Event) => boolean;
 
-const isValidText: Guard = (ctx, event) => {
+const isValidText: Guard = (_, event) => {
   if (event.type === 'SUBMIT_ADD' || event.type === 'SUBMIT_EDIT') {
     const text = event.text.trim();
     return text.length > 0 && text.length <= 280;
@@ -88,27 +89,29 @@ const todoExists: Guard = (ctx, event) => {
 
 // ============= Context Updates =============
 
-type ContextUpdate = (ctx: Context, event: Event, state: State) => Partial<Context>;
+type Update = (ctx: Context, event: Event) => Partial<Context>;
 
-const updateOnLoadSuccess: ContextUpdate = (ctx, event) => {
-  if (event.type !== 'LOAD_SUCCESS') return {};
-  return { todos: event.todos };
+const setTodos: Update = (_, event) => {
+  if (event.type === 'LOAD_SUCCESS' || event.type === 'SAVE_SUCCESS') {
+    return { todos: event.todos };
+  }
+  return {};
 };
 
-const updateOnStartAdd: ContextUpdate = () => ({
-  pendingTodo: { text: '' },
+const setPendingAdd: Update = () => ({
+  pendingAdd: { text: '' },
 });
 
-const updateOnCancelAdd: ContextUpdate = () => ({
-  pendingTodo: null,
+const clearPendingAdd: Update = () => ({
+  pendingAdd: null,
 });
 
-const updateOnSubmitAdd: ContextUpdate = (ctx, event) => {
+const submitAdd: Update = (_, event) => {
   if (event.type !== 'SUBMIT_ADD') return {};
-  return { pendingTodo: { text: event.text.trim() } };
+  return { pendingAdd: { text: event.text.trim() } };
 };
 
-const updateOnStartEdit: ContextUpdate = (ctx, event) => {
+const setPendingEdit: Update = (ctx, event) => {
   if (event.type !== 'START_EDIT') return {};
   const todo = ctx.todos.find((t) => t.id === event.todoId);
   return {
@@ -116,11 +119,11 @@ const updateOnStartEdit: ContextUpdate = (ctx, event) => {
   };
 };
 
-const updateOnCancelEdit: ContextUpdate = () => ({
+const clearPendingEdit: Update = () => ({
   pendingEdit: null,
 });
 
-const updateOnSubmitEdit: ContextUpdate = (ctx, event) => {
+const submitEdit: Update = (ctx, event) => {
   if (event.type !== 'SUBMIT_EDIT') return {};
   return {
     pendingEdit: ctx.pendingEdit
@@ -129,26 +132,38 @@ const updateOnSubmitEdit: ContextUpdate = (ctx, event) => {
   };
 };
 
-const updateOnRequestDelete: ContextUpdate = (ctx, event) => {
+const setPendingDelete: Update = (_, event) => {
   if (event.type !== 'REQUEST_DELETE') return {};
   return { pendingDeleteId: event.todoId };
 };
 
-const updateOnCancelDelete: ContextUpdate = () => ({
+const clearPendingDelete: Update = () => ({
   pendingDeleteId: null,
 });
 
-const updateOnSaveSuccess: ContextUpdate = (ctx, event) => {
-  if (event.type !== 'SAVE_SUCCESS') return {};
-  return {
-    todos: event.todos,
-    pendingTodo: null,
-    pendingEdit: null,
-    pendingDeleteId: null,
-  };
+const setPendingToggle: Update = (_, event) => {
+  if (event.type !== 'TOGGLE_TODO') return {};
+  return { pendingToggleId: event.todoId };
 };
 
-const updateOnSetFilter: ContextUpdate = (ctx, event) => {
+const setPendingClearCompleted: Update = () => ({
+  pendingClearCompleted: true,
+});
+
+const clearAllPending: Update = () => ({
+  pendingAdd: null,
+  pendingEdit: null,
+  pendingDeleteId: null,
+  pendingToggleId: null,
+  pendingClearCompleted: false,
+});
+
+const onSaveSuccess: Update = (ctx, event) => ({
+  ...setTodos(ctx, event),
+  ...clearAllPending(),
+});
+
+const setFilter: Update = (_, event) => {
   if (event.type !== 'SET_FILTER') return {};
   return { filter: event.filter };
 };
@@ -158,8 +173,7 @@ const updateOnSetFilter: ContextUpdate = (ctx, event) => {
 export interface Transition {
   target: State['type'];
   guard?: Guard;
-  updateContext?: ContextUpdate;
-  assignState?: Partial<State>;
+  update?: Update;
 }
 
 export interface StateNode {
@@ -183,16 +197,18 @@ export const todoMachine: MachineDefinition = {
   context: {
     todos: [],
     filter: 'all',
-    pendingTodo: null,
+    pendingAdd: null,
     pendingEdit: null,
     pendingDeleteId: null,
+    pendingToggleId: null,
+    pendingClearCompleted: false,
   },
   states: {
     initializing: {
       on: {
         LOAD_SUCCESS: [
-          { target: 'idle', guard: hasTodos, updateContext: updateOnLoadSuccess },
-          { target: 'empty', guard: hasNoTodos, updateContext: updateOnLoadSuccess },
+          { target: 'idle', guard: hasTodos, update: setTodos },
+          { target: 'empty', guard: hasNoTodos, update: setTodos },
         ],
         LOAD_FAILURE: { target: 'load_failed' },
       },
@@ -206,80 +222,51 @@ export const todoMachine: MachineDefinition = {
 
     empty: {
       on: {
-        START_ADD: { target: 'adding', updateContext: updateOnStartAdd },
-        SET_FILTER: { target: 'empty', updateContext: updateOnSetFilter },
+        START_ADD: { target: 'adding', update: setPendingAdd },
+        SET_FILTER: { target: 'empty', update: setFilter },
       },
     },
 
     idle: {
       on: {
-        START_ADD: { target: 'adding', updateContext: updateOnStartAdd },
-        START_EDIT: {
-          target: 'editing',
-          guard: todoExists,
-          updateContext: updateOnStartEdit,
-        },
-        TOGGLE_TODO: {
-          target: 'saving',
-          guard: todoExists,
-          assignState: { operation: 'toggle' },
-        },
-        REQUEST_DELETE: {
-          target: 'confirming_delete',
-          guard: todoExists,
-          updateContext: updateOnRequestDelete,
-        },
-        SET_FILTER: { target: 'idle', updateContext: updateOnSetFilter },
-        CLEAR_COMPLETED: {
-          target: 'saving',
-          guard: hasCompletedTodos,
-          assignState: { operation: 'clear_completed' },
-        },
+        START_ADD: { target: 'adding', update: setPendingAdd },
+        START_EDIT: { target: 'editing', guard: todoExists, update: setPendingEdit },
+        TOGGLE_TODO: { target: 'saving', guard: todoExists, update: setPendingToggle },
+        REQUEST_DELETE: { target: 'confirming_delete', guard: todoExists, update: setPendingDelete },
+        SET_FILTER: { target: 'idle', update: setFilter },
+        CLEAR_COMPLETED: { target: 'saving', guard: hasCompletedTodos, update: setPendingClearCompleted },
       },
     },
 
     adding: {
       on: {
         CANCEL_ADD: [
-          { target: 'idle', guard: hasTodos, updateContext: updateOnCancelAdd },
-          { target: 'empty', guard: hasNoTodos, updateContext: updateOnCancelAdd },
+          { target: 'idle', guard: hasTodos, update: clearPendingAdd },
+          { target: 'empty', guard: hasNoTodos, update: clearPendingAdd },
         ],
-        SUBMIT_ADD: {
-          target: 'saving',
-          guard: isValidText,
-          updateContext: updateOnSubmitAdd,
-          assignState: { operation: 'add' },
-        },
+        SUBMIT_ADD: { target: 'saving', guard: isValidText, update: submitAdd },
       },
     },
 
     editing: {
       on: {
-        CANCEL_EDIT: { target: 'idle', updateContext: updateOnCancelEdit },
-        SUBMIT_EDIT: {
-          target: 'saving',
-          guard: isValidText,
-          updateContext: updateOnSubmitEdit,
-          assignState: { operation: 'edit' },
-        },
+        CANCEL_EDIT: { target: 'idle', update: clearPendingEdit },
+        SUBMIT_EDIT: { target: 'saving', guard: isValidText, update: submitEdit },
       },
     },
 
     confirming_delete: {
       on: {
-        CANCEL_DELETE: { target: 'idle', updateContext: updateOnCancelDelete },
-        CONFIRM_DELETE: {
-          target: 'saving',
-          assignState: { operation: 'delete' },
-        },
+        CANCEL_DELETE: { target: 'idle', update: clearPendingDelete },
+        CONFIRM_DELETE: { target: 'saving' },
       },
     },
 
     saving: {
       on: {
         SAVE_SUCCESS: [
-          { target: 'idle', guard: hasTodos, updateContext: updateOnSaveSuccess },
-          { target: 'empty', guard: hasNoTodos, updateContext: updateOnSaveSuccess },
+          { target: 'idle', guard: hasTodos, update: onSaveSuccess },
+          { target: 'empty', guard: hasNoTodos, update: onSaveSuccess },
         ],
         SAVE_FAILURE: { target: 'save_failed' },
       },
@@ -288,8 +275,8 @@ export const todoMachine: MachineDefinition = {
     save_failed: {
       on: {
         DISMISS_ERROR: [
-          { target: 'idle', guard: hasTodos },
-          { target: 'empty', guard: hasNoTodos },
+          { target: 'idle', guard: hasTodos, update: clearAllPending },
+          { target: 'empty', guard: hasNoTodos, update: clearAllPending },
         ],
       },
     },
