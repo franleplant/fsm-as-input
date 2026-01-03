@@ -1,0 +1,284 @@
+{
+    "id": "todo_app_v4_dual_view",
+    "initial": "loading",
+    "context": {
+      "todos": "Array<TodoItem>",
+      "filter": "all | active | completed",
+      "editingTodoId": "string | null",
+      "errorMessage": "string | null",
+      "pendingOp": "string | null"
+    },
+    "actions": {
+      "setTodos": "Hydrate the 'todos' array in context with the payload returned from the API response.",
+      "setErrorMessage": "Store the error message string in context to trigger the global error UI.",
+      "disableInput": "Set the 'disabled' attribute on the main 'Add Todo' input field to prevent duplicate submissions.",
+      "setPendingId": "Set 'pendingOp' to the ID of the todo item. The UI must render a loading spinner for this specific row.",
+      "updateFilterContext": "Update the 'filter' value based on the tab clicked by the user.",
+      "setEditingTodoId": "Set 'editingTodoId'. The UI must swap the display row for an input field for this ID.",
+      "removeCompletedTodos": "Filter the 'todos' array to remove all items where completed=true.",
+      "appendTodo": "Add the newly created todo object (from API response) to the end of the 'todos' array.",
+      "clearInput": "Reset the main 'Add Todo' input value to an empty string.",
+      "showToastError": "Trigger a temporary toast notification containing the error message from the failure event.",
+      "enableInput": "Remove the 'disabled' attribute from the main input field.",
+      "updateTodoStatus": "Find the todo by ID and toggle its 'completed' boolean value.",
+      "revertOptimisticUpdate": "Revert the local state immediately to avoid data mismatch if the API call fails.",
+      "removeTodo": "Remove the item with the matching ID from the 'todos' array.",
+      "updateTodoText": "Update the 'text' property of the todo item matching 'editingTodoId'.",
+      "clearEditingId": "Set 'editingTodoId' to null. The UI returns to read-only mode.",
+      "disableEditInput": "Disable the inline editing input field while the save request is in flight.",
+      "setPendingIdFromEdit": "Transition the 'editingTodoId' directly to 'pendingOp' to show deletion progress.",
+      "showInlineError": "Display the validation error message directly below the editing input field."
+    },
+    "states": {
+      "loading": {
+        "meta": {
+          "title": "Initial Loading",
+          "category": "process",
+          "description": "App entry point. The system is fetching initial data.",
+          "ui_notes": "Display a centered skeleton loader. No header or footer visible yet."
+        },
+        "on": {
+          "LOAD_SUCCESS": {
+            "trigger": "Data Fetched",
+            "target": "ready",
+            "actions": [
+              "setTodos"
+            ]
+          },
+          "LOAD_FAIL": {
+            "trigger": "Network Error",
+            "target": "error",
+            "actions": [
+              "setErrorMessage"
+            ]
+          }
+        }
+      },
+      "ready": {
+        "meta": {
+          "title": "Main List View",
+          "category": "view",
+          "description": "The primary interactive view where the user sees their list.",
+          "ui_notes": "Main input at top. List of items below. Filter tabs (All/Active/Completed) at the bottom."
+        },
+        "on": {
+          "ADD_TODO": [
+            {
+              "trigger": "Click 'Add'",
+              "cond": "hasContent",
+              "target": "creating",
+              "actions": [
+                "disableInput"
+              ]
+            }
+          ],
+          "TOGGLE_TODO": {
+            "trigger": "Click Checkbox",
+            "target": "syncing_toggle",
+            "actions": [
+              "setPendingId"
+            ]
+          },
+          "DELETE_TODO": {
+            "trigger": "Click Delete (X)",
+            "target": "deleting",
+            "actions": [
+              "setPendingId"
+            ]
+          },
+          "SET_FILTER": {
+            "trigger": "Click Filter Tab",
+            "actions": [
+              "updateFilterContext"
+            ]
+          },
+          "START_EDIT": {
+            "trigger": "Double-click Item",
+            "target": "editing",
+            "actions": [
+              "setEditingTodoId"
+            ]
+          },
+          "CLEAR_COMPLETED": {
+            "trigger": "Click 'Clear Completed'",
+            "target": "deleting_batch"
+          }
+        }
+      },
+      "creating": {
+        "meta": {
+          "title": "Creating Item...",
+          "category": "process",
+          "description": "System is sending the new item to the backend.",
+          "ui_notes": "The 'Add' button should show a spinning loader icon. Input field is disabled."
+        },
+        "on": {
+          "SUCCESS": {
+            "trigger": "API Success",
+            "target": "ready",
+            "actions": [
+              "appendTodo",
+              "clearInput"
+            ]
+          },
+          "FAIL": {
+            "trigger": "API Fail",
+            "target": "ready",
+            "actions": [
+              "showToastError",
+              "enableInput"
+            ]
+          }
+        }
+      },
+      "syncing_toggle": {
+        "meta": {
+          "title": "Syncing Status...",
+          "category": "process",
+          "description": "System is persisting the completion status update.",
+          "ui_notes": "The checkbox should appear 'busy' or the row should dim slightly."
+        },
+        "on": {
+          "SUCCESS": {
+            "trigger": "API Success",
+            "target": "ready",
+            "actions": [
+              "updateTodoStatus"
+            ]
+          },
+          "FAIL": {
+            "trigger": "API Fail",
+            "target": "ready",
+            "actions": [
+              "revertOptimisticUpdate",
+              "showToastError"
+            ]
+          }
+        }
+      },
+      "deleting": {
+        "meta": {
+          "title": "Deleting Item...",
+          "category": "process",
+          "description": "System is removing the item.",
+          "ui_notes": "The row should slide out or fade away. Do not remove from DOM until success."
+        },
+        "on": {
+          "SUCCESS": {
+            "trigger": "API Success",
+            "target": "ready",
+            "actions": [
+              "removeTodo"
+            ]
+          },
+          "FAIL": {
+            "trigger": "API Fail",
+            "target": "ready",
+            "actions": [
+              "showToastError"
+            ]
+          }
+        }
+      },
+      "deleting_batch": {
+        "meta": {
+          "title": "Clearing Completed...",
+          "category": "process",
+          "description": "System is removing all completed items.",
+          "ui_notes": "Show a global loading overlay or spinner in the footer."
+        },
+        "on": {
+          "SUCCESS": {
+            "trigger": "API Success",
+            "target": "ready",
+            "actions": [
+              "removeCompletedTodos"
+            ]
+          },
+          "FAIL": {
+            "trigger": "API Fail",
+            "target": "ready",
+            "actions": [
+              "showToastError"
+            ]
+          }
+        }
+      },
+      "editing": {
+        "meta": {
+          "title": "Editing Mode",
+          "category": "view",
+          "description": "User is actively modifying a specific todo item.",
+          "ui_notes": "The text row is replaced by an input field. Save/Cancel icons appear."
+        },
+        "on": {
+          "SAVE": [
+            {
+              "trigger": "Press Enter / Click Save",
+              "cond": "hasContent",
+              "target": "saving_edit",
+              "actions": [
+                "disableEditInput"
+              ]
+            },
+            {
+              "trigger": "Save Empty Text",
+              "cond": "isEmpty",
+              "target": "deleting",
+              "actions": [
+                "setPendingIdFromEdit"
+              ],
+              "description": "Empty save triggers delete flow."
+            }
+          ],
+          "CANCEL": {
+            "trigger": "Press Esc / Click Cancel",
+            "target": "ready",
+            "actions": [
+              "clearEditingId"
+            ]
+          }
+        }
+      },
+      "saving_edit": {
+        "meta": {
+          "title": "Saving Edits...",
+          "category": "process",
+          "description": "System is updating the text content.",
+          "ui_notes": "Input field disabled. Save icon becomes spinner."
+        },
+        "on": {
+          "SUCCESS": {
+            "trigger": "API Success",
+            "target": "ready",
+            "actions": [
+              "updateTodoText",
+              "clearEditingId"
+            ]
+          },
+          "FAIL": {
+            "trigger": "API Fail",
+            "target": "editing",
+            "actions": [
+              "showInlineError"
+            ],
+            "description": "Stay in edit mode so user doesn't lose text."
+          }
+        }
+      },
+      "error": {
+        "meta": {
+          "title": "Global Error",
+          "category": "view",
+          "description": "Critical system failure (e.g. offline).",
+          "ui_notes": "Full screen error message with 'Retry' button."
+        },
+        "on": {
+          "RETRY": {
+            "trigger": "Click Retry",
+            "target": "loading"
+          }
+        }
+      }
+    }
+  }
